@@ -1,8 +1,12 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["dronecan", "pyserial"]
+# dependencies = ["dronecan", "pyserial", "pymavlink"]
 # ///
-"""Bench check for the SLCAN bridge, through pydronecan (DroneCAN GUI Tool's driver).
+"""Bench check for the CAN bridge, through pydronecan (DroneCAN GUI Tool's driver).
+
+--protocol auto opens the bare port as DroneCAN GUI Tool does: pydronecan
+hears the bridge's MAVLink heartbeat and uses MAVLink CAN forwarding on
+--bus. --protocol slcan forces SLCAN (the bridge's SLCAN port).
 
 1. Listens on the bridge and lists the DroneCAN nodes it hears.
 2. Runs a DroneCAN node on the bridge and asks each node for GetNodeInfo, so
@@ -11,7 +15,7 @@
    Babel), compares what both adapters hear and checks the reference hears
    the frames the bridge sent.
 
-    uv run tools/bridge_check.py /dev/serial/by-id/usb-Beyond_Robotix_BR_SLCAN_Bridge_*-if00 \
+    uv run tools/bridge_check.py /dev/serial/by-id/usb-Beyond_Robotix_BR_CAN_Bridge_*-if00 \
         --reference /dev/serial/by-id/usb-Zubax_Robotics_Zubax_Babel_*-if00
 """
 
@@ -65,11 +69,21 @@ def main():
     ap.add_argument("--bitrate", type=int, default=1000000)
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--node-id", type=int, default=125, help="our node ID on the bridge")
+    ap.add_argument("--protocol", choices=["auto", "slcan"], default="auto")
+    ap.add_argument("--bus", type=int, default=1, help="CAN port for MAVLink (1 or 2)")
     args = ap.parse_args()
 
+    if args.protocol == "slcan":
+        dev = "slcan:" + args.bridge
+        kw = dict(bitrate=args.bitrate)
+    else:
+        dev = args.bridge
+        kw = dict(bitrate=args.bitrate, bus_number=args.bus)
+
     ok = True
-    print(f"Opening bridge {args.bridge} at {args.bitrate} bit/s")
-    bridge = make_driver(args.bridge, bitrate=args.bitrate)
+    print(f"Opening bridge {dev} ({args.protocol}, bus {args.bus})")
+    bridge = make_driver(dev, **kw)
+    print(f"  pydronecan driver: {type(bridge).__name__}")
 
     ref = None
     ref_frames = []
@@ -105,7 +119,7 @@ def main():
     bridge.close()
 
     # 2. Active: GetNodeInfo through the bridge.
-    node = dronecan.make_node(args.bridge, node_id=args.node_id, bitrate=args.bitrate)
+    node = dronecan.make_node(dev, node_id=args.node_id, **kw)
     replies = {}
 
     def make_cb(target):
